@@ -3,36 +3,39 @@
 import { useCallback, useRef, useState } from "react";
 import { FileUp, LoaderCircle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { applyExtractedFields, mergeReports } from "@/lib/grade-parser";
-import { parseImageFile } from "@/lib/ocr-parser";
+import { createEmptyGradeState } from "@/lib/empty-state";
+import { applyExtractedFields } from "@/lib/grade-parser";
 import { parsePdfFile } from "@/lib/pdf-parser";
 import type { GradeState, ParsedGradeReport, UploadedFileResult } from "@/types/grades";
 
 interface GradeUploadProps {
-  state: GradeState;
   onApply: (state: GradeState) => void;
 }
 
-const ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp";
-
-export function GradeUpload({ state, onApply }: GradeUploadProps) {
+export function GradeUpload({ onApply }: GradeUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const filesRef = useRef<UploadedFileResult[]>([]);
   const [files, setFiles] = useState<UploadedFileResult[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const applyParsed = useCallback(
+    (parsed: UploadedFileResult[]) => {
+      const reports = parsed.flatMap((file) => (file.report ? [file.report] : []));
+      const next = applyExtractedFields(createEmptyGradeState(), reports);
+      next.mapping.confirmed = true;
+      onApply(next);
+    },
+    [onApply],
+  );
+
   const parseOne = async (file: File): Promise<UploadedFileResult> => {
     const id = `${file.name}-${file.size}-${file.lastModified}`;
     try {
-      let report: ParsedGradeReport;
-      if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
-        report = await parsePdfFile(file);
-      } else if (file.type.startsWith("image/")) {
-        report = await parseImageFile(file);
-      } else {
-        throw new Error("Upload a PDF or a PNG, JPG, JPEG, or WEBP screenshot.");
+      if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+        throw new Error("Please upload a Brightspace grades PDF.");
       }
+      const report: ParsedGradeReport = await parsePdfFile(file);
       return {
         id,
         fileName: file.name,
@@ -48,7 +51,7 @@ export function GradeUpload({ state, onApply }: GradeUploadProps) {
         mimeType: file.type,
         section: "unknown",
         status: "error",
-        error: err instanceof Error ? err.message : "Could not parse this file.",
+        error: err instanceof Error ? err.message : "Could not read this PDF.",
       };
     }
   };
@@ -65,27 +68,32 @@ export function GradeUpload({ state, onApply }: GradeUploadProps) {
         section: "unknown",
         status: "parsing",
       }));
-      setFiles((current) => [...current, ...placeholders]);
+      const withPlaceholders = [...filesRef.current, ...placeholders];
+      filesRef.current = withPlaceholders;
+      setFiles(withPlaceholders);
       const parsed = await Promise.all(incoming.map(parseOne));
-      setFiles((current) => {
-        const withoutPlaceholders = current.filter(
+      const nextFiles = [
+        ...filesRef.current.filter(
           (file) => !placeholders.some((placeholder) => placeholder.id === file.id),
-        );
-        return [...withoutPlaceholders, ...parsed];
-      });
+        ),
+        ...parsed,
+      ];
+      filesRef.current = nextFiles;
+      setFiles(nextFiles);
+      applyParsed(nextFiles);
     },
-    [],
+    [applyParsed],
   );
 
-  const parsedReports = files.flatMap((file) => (file.report ? [file.report] : []));
-  const merged = parsedReports.length > 0 ? mergeReports(parsedReports) : null;
-
-  const applyReports = (reports: ParsedGradeReport[]) => {
-    onApply(applyExtractedFields(state, reports));
+  const removeFile = (id: string) => {
+    const nextFiles = filesRef.current.filter((file) => file.id !== id);
+    filesRef.current = nextFiles;
+    setFiles(nextFiles);
+    applyParsed(nextFiles);
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div
         onDragOver={(event) => {
           event.preventDefault();
@@ -97,24 +105,25 @@ export function GradeUpload({ state, onApply }: GradeUploadProps) {
           setDragOver(false);
           void handleFiles(event.dataTransfer.files);
         }}
-        className={`rounded-2xl border border-dashed p-8 text-center transition ${
-          dragOver ? "border-primary bg-primary/5" : "border-border bg-muted/40"
+        className={`rounded-3xl border border-dashed px-6 py-12 text-center transition ${
+          dragOver ? "border-primary bg-primary/5" : "border-border bg-card"
         }`}
       >
-        <FileUp className="mx-auto mb-3 size-8 text-primary" />
-        <p className="font-medium">Drop Brightspace PDFs or screenshots here</p>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Lecture PDF, recitation PDF, PNG, JPG, JPEG, or WEBP. Multiple files are supported.
+        <FileUp className="mx-auto mb-4 size-10 text-primary" />
+        <h2 className="text-xl font-semibold tracking-tight">Upload your Brightspace PDFs</h2>
+        <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+          Add the Lecture grades PDF and the Recitation grades PDF. Your estimate appears as soon as
+          the files are read.
         </p>
-        <div className="mt-4 flex justify-center">
-          <Button type="button" onClick={() => inputRef.current?.click()}>
-            Select files
+        <div className="mt-6 flex justify-center">
+          <Button type="button" size="lg" onClick={() => inputRef.current?.click()}>
+            Choose PDFs
           </Button>
         </div>
         <input
           ref={inputRef}
           type="file"
-          accept={ACCEPT}
+          accept=".pdf,application/pdf"
           multiple
           className="sr-only"
           onChange={(event) => {
@@ -124,160 +133,46 @@ export function GradeUpload({ state, onApply }: GradeUploadProps) {
         />
       </div>
 
-      <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
-        <li>Open Brightspace.</li>
-        <li>Select BUS 2000 Lecture.</li>
-        <li>Open Grades.</li>
-        <li>Select Print.</li>
-        <li>Save as PDF.</li>
-        <li>Repeat for BUS 2000 Recitation.</li>
-        <li>Upload both PDFs.</li>
-      </ol>
-      <p className="text-sm text-muted-foreground">
-        You can upload only one report and enter the remaining grades manually. Missing grades are
-        never guessed.
-      </p>
+      <div className="rounded-2xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">How to download the PDFs</p>
+        <p className="mt-2">
+          Brightspace → BUS 2000 Lecture → Grades → Print → Save as PDF. Repeat for Recitation, then
+          upload both files here.
+        </p>
+      </div>
 
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-      <div className="space-y-3">
-        {files.map((file) => (
-          <div key={file.id} className="rounded-2xl border border-border p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+      {files.length > 0 ? (
+        <div className="space-y-2">
+          {files.map((file) => (
+            <div
+              key={file.id}
+              className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3"
+            >
               <div>
                 <p className="font-medium">{file.fileName}</p>
                 <p className="text-sm text-muted-foreground">
-                  {file.status === "parsing"
-                    ? "Reading file locally…"
-                    : file.status === "error"
-                      ? file.error
-                      : `Identified as ${file.section}`}
+                  {file.status === "parsing" ? (
+                    <span className="inline-flex items-center gap-2">
+                      <LoaderCircle className="size-4 animate-spin" />
+                      Reading PDF…
+                    </span>
+                  ) : file.status === "error" ? (
+                    file.error
+                  ) : (
+                    `${file.section === "unknown" ? "Grades" : file.section} report · ${
+                      file.report?.fields.filter((field) => field.earned !== null).length ?? 0
+                    } scores found`
+                  )}
                 </p>
               </div>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setFiles((current) => current.filter((item) => item.id !== file.id));
-                    inputRef.current?.click();
-                  }}
-                >
-                  Replace
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setFiles((current) => current.filter((item) => item.id !== file.id))}
-                >
-                  <Trash2 />
-                  Remove
-                </Button>
-              </div>
+              <Button type="button" variant="ghost" onClick={() => removeFile(file.id)}>
+                <Trash2 />
+                Remove
+              </Button>
             </div>
-            {file.status === "parsing" ? (
-              <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
-                <LoaderCircle className="size-4 animate-spin" />
-                Extracting grades in your browser
-              </div>
-            ) : null}
-            {file.report ? (
-              <div className="mt-3 space-y-2">
-                {file.report.fields.map((field) => (
-                  <div
-                    key={`${file.id}-${field.key}`}
-                    className={`grid gap-2 rounded-xl border p-3 sm:grid-cols-[1fr_auto] ${
-                      field.needsConfirmation || field.confidence === "low"
-                        ? "border-amber-400/70 bg-amber-50/60 dark:bg-amber-950/20"
-                        : "border-border"
-                    }`}
-                  >
-                    <div>
-                      <p className="text-sm font-medium">{field.label}</p>
-                      <p className="text-xs text-muted-foreground">Original: {field.originalText}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        className="w-20"
-                        inputMode="decimal"
-                        value={field.earned ?? ""}
-                        placeholder="—"
-                        onChange={(event) => {
-                          const earned = event.target.value === "" ? null : Number(event.target.value);
-                          setFiles((current) =>
-                            current.map((item) =>
-                              item.id !== file.id || !item.report
-                                ? item
-                                : {
-                                    ...item,
-                                    report: {
-                                      ...item.report,
-                                      fields: item.report.fields.map((entry) =>
-                                        entry.key === field.key ? { ...entry, earned } : entry,
-                                      ),
-                                    },
-                                  },
-                            ),
-                          );
-                        }}
-                      />
-                      <span>/</span>
-                      <Input
-                        className="w-20"
-                        inputMode="decimal"
-                        value={field.possible ?? ""}
-                        onChange={(event) => {
-                          const possible = event.target.value === "" ? null : Number(event.target.value);
-                          setFiles((current) =>
-                            current.map((item) =>
-                              item.id !== file.id || !item.report
-                                ? item
-                                : {
-                                    ...item,
-                                    report: {
-                                      ...item.report,
-                                      fields: item.report.fields.map((entry) =>
-                                        entry.key === field.key ? { ...entry, possible } : entry,
-                                      ),
-                                    },
-                                  },
-                            ),
-                          );
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-                {file.report.missing.length > 0 ? (
-                  <p className="text-sm text-amber-700 dark:text-amber-300">
-                    Missing: {file.report.missing.join(", ")}
-                  </p>
-                ) : null}
-                {file.report.unrecognized.length > 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    Unrecognized: {file.report.unrecognized.join(" · ")}
-                  </p>
-                ) : null}
-                {file.report.warnings.map((warning) => (
-                  <p key={warning} className="text-sm text-amber-700 dark:text-amber-300">
-                    {warning}
-                  </p>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ))}
-      </div>
-
-      {merged ? (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={() => applyReports(parsedReports)}>
-            Apply extracted grades
-          </Button>
-          <p className="self-center text-sm text-muted-foreground">
-            {merged.fields.filter((field) => field.earned !== null).length} scored items extracted.
-            Review highlighted fields before relying on the estimate.
-          </p>
+          ))}
         </div>
       ) : null}
     </div>

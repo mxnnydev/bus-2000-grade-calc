@@ -21,7 +21,7 @@ export function getConsentValue(): string | null {
 }
 
 export function getSavedGradesRaw(): string | null {
-  if (typeof window === "undefined" || !getConsent()) return null;
+  if (typeof window === "undefined") return null;
   return window.localStorage.getItem(STORAGE_KEYS.grades);
 }
 
@@ -36,7 +36,6 @@ export function setConsent(value: boolean) {
 }
 
 export function saveGrades(state: GradeState) {
-  if (!getConsent()) return;
   const serialized = JSON.stringify(state);
   if (window.localStorage.getItem(STORAGE_KEYS.grades) === serialized) return;
   window.localStorage.setItem(STORAGE_KEYS.grades, serialized);

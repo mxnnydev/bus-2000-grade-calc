@@ -1,6 +1,6 @@
 # BUS 2000 Grade Calculator
 
-Unofficial Fall 2026 grade calculator for Baruch College BUS 2000. Students can upload Brightspace grade reports or enter scores manually. All processing happens locally in the browser.
+Unofficial Fall 2026 grade calculator for Baruch College BUS 2000. Students upload Brightspace Lecture and Recitation grade PDFs, and the estimated course grade is calculated locally in the browser.
 
 ## Run locally
 
